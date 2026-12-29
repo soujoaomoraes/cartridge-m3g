@@ -18,7 +18,8 @@ O código do 3D da Nokia é **EPL-1.0**, e o Cartridge é **GPLv3**. As duas lic
 - `src/javax/microedition/m3g/`: as 34 classes Java do M3G.
 - `cpp/m3g/`: a parte nativa (`libjavam3g.so`).
 - `versao.txt`: a versão do zip. O Cartridge confere se ela é a que ele espera.
-- `.github/workflows/build.yml`: compila contra o motor do Cartridge (`cartridge-j2me`, Apache-2.0, num commit fixo), gera o `m3g.dex` e a `libjavam3g.so` (arm64-v8a e x86_64, NDK fixo) e monta o zip. Numa tag `v*`, publica o zip numa Release.
+- `.github/workflows/build.yml`: compila contra o motor do Cartridge (`cartridge-j2me`, Apache-2.0, num commit fixo), gera o `m3g.dex` e a `libjavam3g.so` (arm64-v8a e x86_64, NDK fixo) e monta o zip. Numa tag `v*`, publica o zip numa Release. O mesmo commit deste repositório gera o mesmo zip (JDK, NDK, ferramentas e commit do Cartridge fixos; o `LEIA-ME.txt` cita o commit).
+- **Compatibilidade:** o `m3g.dex` usa classes do motor (`Image`, `Graphics`, `ContextHolder`...). Toda segunda-feira o job `compat` compila o 3D contra o `master` do Cartridge. Se ele falhar, o motor mudou algo que o 3D usa: suba a versão (`versao.txt` aqui e `M3gModule.VERSION` no Cartridge), atualize o `CARTRIDGE_COMMIT` e publique uma tag nova.
 
 Dentro do zip: `m3g.dex`, `lib/<abi>/libjavam3g.so`, `versao.txt`, `LICENSE` e `LEIA-ME.txt`.
 

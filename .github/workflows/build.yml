@@ -2,7 +2,10 @@ name: cartridge-m3g.zip
 
 # Compila o 3D da Nokia (M3G, EPL-1.0) contra o motor do Cartridge (cartridge-j2me, Apache-2.0)
 # e monta o cartridge-m3g.zip. Numa tag v*, publica o zip numa Release.
-# Versões fixas (Cartridge, NDK, build-tools e plataforma): a mesma entrada gera o mesmo zip.
+# Versões fixas (Cartridge, JDK, NDK, build-tools e plataforma). "Entrada" é o commit deste
+# repositório (o LEIA-ME.txt cita esse commit): o mesmo commit gera o mesmo zip.
+# Toda semana o job "compat" compila o 3D contra o master do Cartridge: se falhar, o motor mudou algo
+# que o 3D usa, e é preciso subir o VERSION do M3gModule e o versao.txt e publicar um zip novo.
 
 on:
   push:
@@ -10,6 +13,8 @@ on:
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
 
 permissions:
   contents: read
@@ -22,7 +27,33 @@ env:
   PLATFORM: android-36
 
 jobs:
+  compat:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: soujoaomoraes/Cartridge
+          ref: master
+          path: cartridge
+          submodules: recursive
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17.0.15+6'
+          distribution: 'temurin'
+      - name: Compila o 3D contra o motor do master
+        run: |
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
+          test -f "$ANDROID_JAR" || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" > /dev/null
+          (cd cartridge && chmod +x gradlew && ./gradlew --no-daemon -q :cartridge-j2me:bundleLibCompileToJarRelease)
+          ENGINE=$(find cartridge/cartridge-j2me/build/intermediates/compile_library_classes_jar/release -name classes.jar | head -1)
+          mkdir -p out/classes
+          javac -nowarn -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -encoding UTF-8 \
+            -cp "$ENGINE" -d out/classes $(find src -name '*.java')
+
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +68,7 @@ jobs:
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: '17'
+          java-version: '17.0.15+6'
           distribution: 'temurin'
 
       - name: SDK fixo (NDK, build-tools e plataforma)
@@ -92,7 +123,7 @@ jobs:
           } > out/zip/LEIA-ME.txt
           # Datas fixas: o mesmo código gera o mesmo zip.
           find out/zip -exec touch -d '2026-01-01 00:00:00' {} +
-          (cd out/zip && zip -X -r -D ../cartridge-m3g.zip $(find . -type f | sort))
+          (cd out/zip && zip -X -r -D ../cartridge-m3g.zip $(find . -type f | LC_ALL=C sort))
           (cd out && sha256sum cartridge-m3g.zip > cartridge-m3g.zip.sha256 && cat cartridge-m3g.zip.sha256)
           unzip -l out/cartridge-m3g.zip
 
