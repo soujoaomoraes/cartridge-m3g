@@ -1,0 +1,122 @@
+name: cartridge-m3g.zip
+
+# Compila o 3D da Nokia (M3G, EPL-1.0) contra o motor do Cartridge (cartridge-j2me, Apache-2.0)
+# e monta o cartridge-m3g.zip. Numa tag v*, publica o zip numa Release.
+# Versões fixas (Cartridge, NDK, build-tools e plataforma): a mesma entrada gera o mesmo zip.
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Commit do Cartridge cujo motor (cartridge-j2me) serve de base para compilar.
+  CARTRIDGE_COMMIT: 80a18a12c85f695d2040545d5ae691de7969c2dc
+  NDK_VERSION: 30.0.16248370
+  BUILD_TOOLS: 36.0.0
+  PLATFORM: android-36
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cartridge (só para compilar contra o motor)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: soujoaomoraes/Cartridge
+          ref: ${{ env.CARTRIDGE_COMMIT }}
+          path: cartridge
+          submodules: recursive
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: SDK fixo (NDK, build-tools e plataforma)
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS" "platforms;$PLATFORM" > /dev/null
+          echo "NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "D8=$ANDROID_HOME/build-tools/$BUILD_TOOLS/d8" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/$PLATFORM/android.jar" >> "$GITHUB_ENV"
+
+      - name: Classes do motor (cartridge-j2me)
+        working-directory: cartridge
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon -q :cartridge-j2me:bundleLibCompileToJarRelease
+          ENGINE=$(find cartridge-j2me/build/intermediates/compile_library_classes_jar/release -name classes.jar | head -1)
+          test -f "$ENGINE"
+          echo "ENGINE_JAR=$PWD/$ENGINE" >> "$GITHUB_ENV"
+
+      - name: m3g.dex
+        run: |
+          mkdir -p out/classes out/dex
+          javac -nowarn -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -encoding UTF-8 \
+            -cp "$ENGINE_JAR" -d out/classes $(find src -name '*.java')
+          "$D8" --release --min-api 24 --lib "$ANDROID_JAR" --classpath "$ENGINE_JAR" \
+            --output out/dex $(find out/classes -name '*.class')
+          test -f out/dex/classes.dex
+
+      - name: libjavam3g.so (arm64-v8a e x86_64)
+        run: |
+          "$NDK/ndk-build" -j4 NDK_PROJECT_PATH=out/ndk APP_BUILD_SCRIPT=cpp/Android.mk \
+            NDK_APPLICATION_MK=cpp/Application.mk NDK_OUT=out/ndk/obj NDK_LIBS_OUT=out/ndk/libs
+          for abi in arm64-v8a x86_64; do
+            test -f "out/ndk/libs/$abi/libjavam3g.so"
+            # Sem dependência da libc++_shared (STL estática).
+            ! readelf -d "out/ndk/libs/$abi/libjavam3g.so" | grep -q 'c++_shared'
+          done
+
+      - name: cartridge-m3g.zip
+        run: |
+          mkdir -p out/zip/lib
+          cp out/dex/classes.dex out/zip/m3g.dex
+          cp -r out/ndk/libs/arm64-v8a out/ndk/libs/x86_64 out/zip/lib/
+          cp versao.txt LICENSE out/zip/
+          {
+            echo "3D da Nokia (M3G, JSR-184) para os Jogos Java do Cartridge."
+            echo "Licença: Eclipse Public License 1.0 (arquivo LICENSE)."
+            echo "Código-fonte: https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}"
+            echo "Copyright (c) 2003-2009 Nokia Corporation and/or its subsidiary(-ies);"
+            echo "adaptado para Android pelo J2ME Loader (https://github.com/nikita36078/J2ME-Loader)."
+            echo "Como usar: ponha este arquivo, sem abrir, na pasta bios dentro da pasta de jogos do Cartridge."
+          } > out/zip/LEIA-ME.txt
+          # Datas fixas: o mesmo código gera o mesmo zip.
+          find out/zip -exec touch -d '2026-01-01 00:00:00' {} +
+          (cd out/zip && zip -X -r -D ../cartridge-m3g.zip $(find . -type f | sort))
+          (cd out && sha256sum cartridge-m3g.zip > cartridge-m3g.zip.sha256 && cat cartridge-m3g.zip.sha256)
+          unzip -l out/cartridge-m3g.zip
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cartridge-m3g
+          path: |
+            out/cartridge-m3g.zip
+            out/cartridge-m3g.zip.sha256
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cartridge-m3g
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" cartridge-m3g.zip cartridge-m3g.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --title "cartridge-m3g $GITHUB_REF_NAME" \
+            --notes "3D da Nokia (M3G) para os Jogos Java do Cartridge. Baixe o cartridge-m3g.zip e ponha, sem abrir, na pasta bios dentro da sua pasta de jogos. Licença EPL-1.0; código-fonte neste repositório."
